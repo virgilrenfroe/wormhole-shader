@@ -1,0 +1,72 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wormhole: log-polar fBm raymarch</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font:600 11px/1.2 ui-monospace,Menlo,monospace;color:#cfe8ff}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#lbl{position:fixed;left:14px;top:12px;letter-spacing:.12em;text-transform:uppercase;opacity:.75;mix-blend-mode:screen}
+#ui{position:fixed;left:14px;bottom:14px;display:grid;grid-template-columns:auto 110px;gap:6px 10px;align-items:center;padding:10px 12px;background:rgba(8,4,30,.45);border-left:2px solid #7af;backdrop-filter:blur(6px)}
+#ui label{text-transform:uppercase;letter-spacing:.1em;opacity:.8}
+input[type=range]{width:110px;accent-color:#9bf}
+button{grid-column:1/3;background:none;border:1px solid #7af6;color:#cfe8ff;font:inherit;padding:4px;cursor:pointer;text-transform:uppercase;letter-spacing:.1em}
+</style></head><body>
+<canvas id="c"></canvas><div id="lbl">Wormhole: log-polar fBm raymarch</div>
+<div id="ui">
+<label for="sp">Speed</label><input id="sp" type="range" min="0" max="3" step=".01" value="1">
+<label for="sw">Swirl</label><input id="sw" type="range" min="0" max="3" step=".01" value="1">
+<label for="ln">Lensing</label><input id="ln" type="range" min="0" max="2" step=".01" value="1">
+<button id="md">Mode: wormhole</button></div>
+<script>
+const vs=`#version 300 es
+in vec2 a;void main(){gl_Position=vec4(a,0,1);}`;
+const fs=`#version 300 es
+precision highp float;
+uniform vec2 r;uniform float t,uSwirl,uLens;uniform int uMode;out vec4 o;
+vec3 hsv(float h,float s,float v){vec4 k=vec4(1,2./3.,1./3.,3);vec3 p=abs(fract(vec3(h)+k.xyz)*6.-k.www);return v*mix(k.xxx,clamp(p-k.xxx,0.,1.),s);}
+void main(){vec2 FC=gl_FragCoord.xy;o=vec4(0,0,0,1);
+float i=0.,e=0.,R=0.,s=0.;vec3 q=vec3(0),p;
+if(uMode==0){ // faithful port
+ vec3 d=vec3(FC/r*.4-vec2(.2,-.8),1);
+ for(q.zy--;i++<70.;){o.rgb+=hsv(.59,R,min(e*s-.15,1.)/40.);s=4.;p=q+=d*e*R*.3;
+  p=vec3(log(R=length(p*1.3)),exp2(-p.z/R),atan(p.y,p.x)*s-t*.3);
+  for(e=--p.y;s<1e3;s+=s)e+=sin(dot(cos(p*s),sin(p.xyx*s+t*.9)))/s*.5;}
+ o.rgb=clamp(o.rgb,0.,1.);return;}
+// wormhole: camera on the axis, looking straight down +z
+vec2 uv=(FC-.5*r)/min(r.x,r.y);
+vec3 d=normalize(vec3(uv*.9,1));q=vec3(0,0,-1);
+vec3 col=vec3(0);
+for(;i++<70.;){
+ float a=min(e*s-.15,1.)/40.;
+ float hue=.66+.12*clamp(R-.6,0.,1.);           // blue -> violet with depth
+ col+=hsv(hue,clamp(R,.35,.95),a)*1.15;
+ s=4.;
+ // gravitational lensing: bend ray toward axis, stronger near the throat
+ float rho=length(q.xy)+.05;
+ d=normalize(d-vec3(q.xy/rho,0.)*uLens*.012/(rho+.3));
+ p=q+=d*e*R*.3;
+ p=vec3(log(R=length(p*1.3)),exp2(-p.z/R),atan(p.y,p.x)*s-t*.3*uSwirl);
+ for(e=--p.y;s<1e3;s+=s)e+=sin(dot(cos(p*s),sin(p.xyx*s+t*.9)))/s*.5;}
+float l=length(uv);
+col+=vec3(.75,.95,1.)*(.035/(l*l+.004))*.12;   // hot white-cyan core
+col+=vec3(.35,.25,1.)*exp(-l*4.)*.35;          // violet halo
+col=1.-exp(-col*1.6);                           // tonemap
+o.rgb=col*smoothstep(1.3,.2,l*.9+.1);}
+`;
+const c=document.getElementById('c'),gl=c.getContext('webgl2',{antialias:false,preserveDrawingBuffer:true});
+if(!gl){document.body.insertAdjacentHTML('beforeend','<p style="position:fixed;top:40%;width:100%;text-align:center">WebGL2 not available</p>');throw 0}
+function sh(ty,src){const s=gl.createShader(ty);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(s);return s}
+const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);gl.useProgram(pr);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+const U=n=>gl.getUniformLocation(pr,n),ur=U('r'),ut=U('t'),usw=U('uSwirl'),uln=U('uLens'),umd=U('uMode');
+const $=id=>document.getElementById(id),Q=new URLSearchParams(location.search);
+let mode=Q.get('mode')==='original'?0:1;$('md').textContent='Mode: '+(mode?'wormhole':'original');
+$('md').onclick=()=>{mode^=1;$('md').textContent='Mode: '+(mode?'wormhole':'original')};
+const rm=matchMedia('(prefers-reduced-motion: reduce)');if(rm.matches)$('sp').value=.15;
+function resize(){const dpr=Math.min(devicePixelRatio||1,2);c.width=Math.round(innerWidth*dpr);c.height=Math.round(innerHeight*dpr);gl.viewport(0,0,c.width,c.height)}
+addEventListener('resize',resize);resize();
+let T=Q.has('t')?+Q.get('t'):0,last=performance.now();
+function f(now){T+=(now-last)/1000*+$('sp').value;last=now;
+gl.uniform2f(ur,c.width,c.height);gl.uniform1f(ut,T);gl.uniform1f(usw,+$('sw').value);gl.uniform1f(uln,+$('ln').value);gl.uniform1i(umd,mode);
+gl.drawArrays(gl.TRIANGLES,0,3);requestAnimationFrame(f)}
+requestAnimationFrame(f);
+</script></body></html>
